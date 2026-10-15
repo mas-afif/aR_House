@@ -1,0 +1,5 @@
+import type { Period } from '../domain/types';
+const months=['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+export function PeriodToolbar({period,years,onChange,onAdd,disabled}: {period:Period;years:number[];onChange:(period:Period)=>void;onAdd?:()=>void;disabled?:boolean}) {
+  return <div className="top-actions"><select className="compact-select" aria-label="Bulan" disabled={disabled} value={period.month} onChange={(event)=>onChange({...period,month:event.target.value==='ALL'?'ALL':Number(event.target.value)})}><option value="ALL">Semua Bulan</option>{months.map((month,index)=><option key={month} value={index+1}>{month}</option>)}</select><select className="compact-select" aria-label="Tahun" disabled={disabled} value={period.year} onChange={(event)=>onChange({...period,year:Number(event.target.value)})}>{years.map((year)=><option key={year} value={year}>{year}</option>)}</select>{onAdd&&<button className="btn primary" disabled={disabled} onClick={onAdd}>+ Transaksi</button>}</div>;
+}
