@@ -21,8 +21,25 @@ function belongsToFrame(source: MessageEventSource | null, frame: HTMLIFrameElem
   return false;
 }
 
-export function bridgeRequest(url: string, action: string, token: string, data: Record<string, unknown> = {}): Promise<unknown> {
+export async function bridgeRequest(url: string, action: string, token: string, data: Record<string, unknown> = {}): Promise<unknown> {
   const endpoint = new URL(url);
+  if (endpoint.protocol === 'https:' && endpoint.hostname.endsWith('.supabase.co') && endpoint.pathname.startsWith('/functions/v1/')) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25000);
+    try {
+      const res = await fetch(endpoint.href, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, token, data }),
+        signal: controller.signal,
+      });
+      const packet = await res.json() as { ok?: boolean; data?: unknown; error?: string };
+      if (!packet?.ok) throw backendError(packet?.error || 'API error');
+      return packet.data;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   if (endpoint.origin !== 'https://script.google.com' || !/^\/macros\/s\/[^/]+\/exec$/.test(endpoint.pathname)) return Promise.reject(new Error('URL Apps Script tidak valid.'));
   return new Promise((resolve, reject) => {
     const requestId = crypto.randomUUID();

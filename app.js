@@ -9,7 +9,6 @@
   const today=()=>new Date().toISOString().slice(0,10);
   const currentMonth=()=>new Date().getMonth()+1;
   const currentYear=()=>new Date().getFullYear();
-  let bridgeCounter=0; const pending=new Map();
 
   function toast(msg,type='ok'){const el=$('#toast');el.textContent=msg;el.className='toast show'+(type==='error'?' error':'');clearTimeout(el._t);el._t=setTimeout(()=>el.className='toast',2700);}
   function esc(s=''){return String(s).replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));}
@@ -33,17 +32,26 @@
     el.innerHTML=labels.map((label,i)=>{const val=Number(values[i]||0),pct=total>0?(val/total*100):0;return `<div class="chart-legend-item"><span class="chart-dot" style="background:${colors[i]}"></span><span class="chart-legend-name">${esc(label)}</span><strong>${rupiah(val)}</strong><small>${pct.toLocaleString('id-ID',{maximumFractionDigits:1})}%</small></div>`;}).join('');
   }
 
-  window.addEventListener('message',e=>{const d=e.data;if(!d||d.source!=='ar-finance-bridge'||!d.requestId)return;const p=pending.get(d.requestId);if(!p)return;pending.delete(d.requestId);p.cleanup();d.ok?p.resolve(d.data):p.reject(new Error(d.error||'API error'));});
-  function api(action,data={}){
-    if(!API_URL||API_URL.includes('PASTE_'))return Promise.reject(new Error('API_URL belum diisi di config.js'));
-    return new Promise((resolve,reject)=>{
-      const requestId='req_'+Date.now()+'_'+(++bridgeCounter), iframe=document.createElement('iframe'), form=document.createElement('form');
-      iframe.name='bridge_'+requestId;iframe.style.display='none';form.method='POST';form.action=API_URL;form.target=iframe.name;form.style.display='none';
-      const input=document.createElement('input');input.type='hidden';input.name='payload';input.value=JSON.stringify({requestId,action,token:state.token,data});form.appendChild(input);document.body.append(iframe,form);
-      const cleanup=()=>{clearTimeout(timer);setTimeout(()=>{iframe.remove();form.remove();},50);};
-      const timer=setTimeout(()=>{pending.delete(requestId);cleanup();reject(new Error('Koneksi ke Apps Script timeout.'));},25000);
-      pending.set(requestId,{resolve,reject,cleanup});form.submit();
-    });
+  async function api(action,data={}){
+    if(!API_URL||API_URL.includes('PASTE_'))throw new Error('API_URL belum diisi di config.js');
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),25000);
+    try{
+      const res=await fetch(API_URL,{
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({action,token:state.token,data}),
+        signal:controller.signal
+      });
+      const d=await res.json();
+      if(!d||!d.ok)throw new Error(d?.error||'API error');
+      return d.data;
+    }catch(err){
+      if(err?.name==='AbortError')throw new Error('Koneksi ke server timeout.');
+      throw err;
+    }finally{
+      clearTimeout(timer);
+    }
   }
 
   function dashboardTemplate(key,title){return `<div class="kpi-grid" id="kpi-${key}"></div><div class="chart-grid"><article class="panel span-2"><div class="panel-head"><div><p class="eyebrow">12 BULAN</p><h3>Arus Kas ${title}</h3></div></div><div class="chart-wrap"><canvas id="trend-${key}"></canvas></div></article><article class="panel"><div class="panel-head"><div><p class="eyebrow">KATEGORI</p><h3>Pengeluaran</h3></div></div><div class="chart-wrap"><canvas id="cat-${key}"></canvas></div><div id="catLegend-${key}" class="chart-legend-list"></div></article></div><div class="content-grid"><article class="panel"><div class="panel-head"><div><p class="eyebrow">SALDO</p><h3>Akun</h3></div></div><div id="balances-${key}" class="account-list"></div></article><article class="panel span-2"><div class="panel-head"><div><p class="eyebrow">TERBARU</p><h3>Transaksi Terakhir</h3></div><button class="text-btn" data-go="transactions">Lihat semua</button></div><div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Buku</th><th>Jenis</th><th>Uraian</th><th>Nominal</th></tr></thead><tbody id="recent-${key}"></tbody></table></div></article></div>`;}
