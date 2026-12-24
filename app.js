@@ -85,6 +85,12 @@
     fillTransactionOptions();fillRoutineOptions();fillSavingOptions();
   }
   function currentPeriod(){return {month:$('#monthFilter').value,year:$('#yearFilter').value};}
+  async function mutateAndSync(action,data={}){
+    const res=await api(action,{...data,_filters:{book:'ALL',...currentPeriod()}});
+    if(res&&res.dashboards){applyData(res);return res;}
+    await refreshData();
+    return res;
+  }
   async function refreshData(){
     const filters={book:'ALL',...currentPeriod()};
     try{const data=await api('sync',filters);applyData(data);}catch(e){if(/session|user tidak aktif|username berubah/i.test(e.message)){localStorage.removeItem(TOKEN_KEY);state.token='';showLogin();}toast(e.message,'error');}
@@ -166,9 +172,9 @@
   function openSaving(p=null){
     $('#savingModalTitle').textContent=p?'Edit Alokasi Saving':'Tambah Alokasi Saving';$('#savingId').value=p?.id||'';$('#savingName').value=p?.name||'';$('#savingPercent').value=p?.percent??10;$('#savingActive').checked=p?!!p.active:true;$('#savingNote').value=p?.note||'';fillSavingOptions();$('#savingFromAccount').value=p?.fromAccount||'Rumah · Bank';$('#savingToAccount').value=p?.toAccount||'Rumah · Tabungan';$('#savingDialog').showModal();
   }
-  async function saveSaving(){const d={id:$('#savingId').value,name:$('#savingName').value.trim(),percent:Number($('#savingPercent').value||0),fromAccount:$('#savingFromAccount').value,toAccount:$('#savingToAccount').value,active:$('#savingActive').checked,note:$('#savingNote').value.trim()};try{await api('saveSaving',d);$('#savingDialog').close();toast('Alokasi saving disimpan.');await refreshData();}catch(e){toast(e.message,'error');}}
-  async function transferSaving(id){const p=(state.savings?.plans||[]).find(x=>x.id===id);if(!p)return;const suggested=Math.max(0,Number(p.remaining||0));if(!(suggested>0)){toast('Target saving ini sudah terpenuhi.');return;}const raw=prompt(`Nominal transfer untuk ${p.name}:`,String(Math.round(suggested)));if(raw===null)return;const amount=Number(String(raw).replace(/[^0-9.-]/g,''));if(!(amount>0)){toast('Nominal tidak valid.','error');return;}const per=currentPeriod(),month=per.month==='ALL'?currentMonth():Number(per.month);try{await api('transferSaving',{id,amount,month,year:Number(per.year)});toast('Transfer saving dicatat.');await refreshData();}catch(e){toast(e.message,'error');}}
-  async function deleteSaving(id){if(!confirm('Hapus alokasi saving ini? Riwayat transfer yang sudah tercatat tidak ikut dihapus.'))return;try{await api('deleteSaving',{id});toast('Alokasi saving dihapus.');await refreshData();}catch(e){toast(e.message,'error');}}
+  async function saveSaving(){const d={id:$('#savingId').value,name:$('#savingName').value.trim(),percent:Number($('#savingPercent').value||0),fromAccount:$('#savingFromAccount').value,toAccount:$('#savingToAccount').value,active:$('#savingActive').checked,note:$('#savingNote').value.trim()};const btn=$('#savingForm button[type="submit"]');if(btn)btn.disabled=true;try{await mutateAndSync('saveSaving',d);$('#savingDialog').close();toast('Alokasi saving disimpan.');}catch(e){toast(e.message,'error');}finally{if(btn)btn.disabled=false;}}
+  async function transferSaving(id){const p=(state.savings?.plans||[]).find(x=>x.id===id);if(!p)return;const suggested=Math.max(0,Number(p.remaining||0));if(!(suggested>0)){toast('Target saving ini sudah terpenuhi.');return;}const raw=prompt(`Nominal transfer untuk ${p.name}:`,String(Math.round(suggested)));if(raw===null)return;const amount=Number(String(raw).replace(/[^0-9.-]/g,''));if(!(amount>0)){toast('Nominal tidak valid.','error');return;}const per=currentPeriod(),month=per.month==='ALL'?currentMonth():Number(per.month);try{await mutateAndSync('transferSaving',{id,amount,month,year:Number(per.year)});toast('Transfer saving dicatat.');}catch(e){toast(e.message,'error');}}
+  async function deleteSaving(id){if(!confirm('Hapus alokasi saving ini? Riwayat transfer yang sudah tercatat tidak ikut dihapus.'))return;try{await mutateAndSync('deleteSaving',{id});toast('Alokasi saving dihapus.');}catch(e){toast(e.message,'error');}}
 
   function renderCategories(){
     const table=$('#categoriesTable');if(!table)return;
@@ -184,25 +190,37 @@
   }
   async function saveCategory(){
     const d={id:$('#categoryId').value,book:$('#categoryBook').value,type:$('#categoryType').value,name:$('#categoryName').value.trim(),color:$('#categoryColorHex').value.trim(),active:$('#categoryActive').checked};
-    try{await api('saveCategory',d);$('#categoryDialog').close();toast('Kategori disimpan.');await refreshData();}catch(e){toast(e.message,'error');}
+    const btn=$('#categoryForm button[type="submit"]');if(btn)btn.disabled=true;
+    try{await mutateAndSync('saveCategory',d);$('#categoryDialog').close();toast('Kategori disimpan.');}catch(e){toast(e.message,'error');}finally{if(btn)btn.disabled=false;}
   }
   async function deleteCategory(id){
     const c=(state.meta?.categories||[]).find(x=>x.id===id);if(!c)return;
     if(!confirm(`Hapus kategori "${c.name}"?\n\nRiwayat transaksi lama tidak akan dihapus, tetapi kategori ini tidak lagi tersedia untuk transaksi baru.`))return;
-    try{await api('deleteCategory',{id});toast('Kategori dihapus.');await refreshData();}catch(e){toast(e.message,'error');}
+    try{await mutateAndSync('deleteCategory',{id});toast('Kategori dihapus.');}catch(e){toast(e.message,'error');}
   }
 
   function fillTransactionOptions(){updateFormOptions();}
   function updateFormOptions(){const book=$('#txBook').value,type=$('#txType').value;const cats=(state.meta?.categories||[]).filter(c=>c.book===book&&(c.type===type||c.type==='ALL')&&c.active);$('#txCategory').innerHTML=cats.map(c=>`<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('')||'<option value="Lainnya">Lainnya</option>';const accts=(state.meta?.accounts||[]).filter(a=>a.book===book&&a.active);const opts='<option value="">— Tidak ada —</option>'+accts.map(a=>`<option value="${esc(a.name)}">${esc(a.name)}</option>`).join('');$('#txFromAccount').innerHTML=opts;$('#txToAccount').innerHTML=opts;$('#transactionRuleHint').textContent={INCOME:'Pemasukan: pilih Akun Tujuan.',EXPENSE:'Pengeluaran: pilih Akun Asal.',TRANSFER:'Transfer: pilih Akun Asal dan Akun Tujuan.',PRIVE:'Prive: pilih Akun Asal Studio.'}[type]||'';}
   function openTransaction(tx=null){$('#transactionModalTitle').textContent=tx?'Edit Transaksi':'Tambah Transaksi';$('#txId').value=tx?.id||'';$('#txDate').value=tx?.date||today();$('#txBook').value=tx?.book||(state.page==='studio'?'STUDIO':'HOUSE');$('#txType').value=tx?.type||'EXPENSE';updateFormOptions();if(tx){$('#txCategory').value=tx.category;$('#txDescription').value=tx.description||'';$('#txParty').value=tx.party||'';$('#txMethod').value=tx.method||'Transfer';$('#txFromAccount').value=tx.fromAccount||'';$('#txToAccount').value=tx.toAccount||'';$('#txAmount').value=tx.amount||'';$('#txNote').value=tx.note||'';}else{$('#txDescription').value='';$('#txParty').value='';$('#txAmount').value='';$('#txNote').value='';}$('#transactionDialog').showModal();}
-  async function saveTransaction(){const tx={id:$('#txId').value,date:$('#txDate').value,book:$('#txBook').value,type:$('#txType').value,category:$('#txCategory').value,description:$('#txDescription').value.trim(),party:$('#txParty').value.trim(),fromAccount:$('#txFromAccount').value,toAccount:$('#txToAccount').value,amount:Number($('#txAmount').value||0),method:$('#txMethod').value,note:$('#txNote').value.trim()};const btn=$('#saveTransactionBtn');btn.disabled=true;try{await api(tx.id?'updateTransaction':'addTransaction',tx);$('#transactionDialog').close();toast('Transaksi disimpan.');await refreshData();}catch(e){toast(e.message,'error');}finally{btn.disabled=false;}}
-  async function deleteTransaction(id){if(!confirm('Hapus transaksi ini?'))return;try{await api('deleteTransaction',{id});toast('Transaksi dihapus.');await refreshData();}catch(e){toast(e.message,'error');}}
+  async function saveTransaction(){const tx={id:$('#txId').value,date:$('#txDate').value,book:$('#txBook').value,type:$('#txType').value,category:$('#txCategory').value,description:$('#txDescription').value.trim(),party:$('#txParty').value.trim(),fromAccount:$('#txFromAccount').value,toAccount:$('#txToAccount').value,amount:Number($('#txAmount').value||0),method:$('#txMethod').value,note:$('#txNote').value.trim()};const btn=$('#saveTransactionBtn');btn.disabled=true;try{await mutateAndSync(tx.id?'updateTransaction':'addTransaction',tx);$('#transactionDialog').close();toast('Transaksi disimpan.');}catch(e){toast(e.message,'error');}finally{btn.disabled=false;}}
+  async function deleteTransaction(id){if(!confirm('Hapus transaksi ini?'))return;try{await mutateAndSync('deleteTransaction',{id});toast('Transaksi dihapus.');}catch(e){toast(e.message,'error');}}
 
   function fillRoutineOptions(){const cats=(state.meta?.categories||[]).filter(c=>c.book==='HOUSE'&&c.type==='EXPENSE'&&c.active);$('#routineCategory').innerHTML=cats.map(c=>`<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');const accts=(state.meta?.accounts||[]).filter(a=>a.book==='HOUSE'&&a.active);$('#routineFromAccount').innerHTML=accts.map(a=>`<option value="${esc(a.name)}">${esc(a.name)}</option>`).join('');}
   function openRoutine(r=null){$('#routineModalTitle').textContent=r?'Edit Pengeluaran Rutin':'Tambah Pengeluaran Rutin';$('#routineId').value=r?.id||'';$('#routineDescription').value=r?.description||'';$('#routineCategory').value=r?.category||'Tagihan rumah';$('#routineAmount').value=r?.amount||'';$('#routinePaymentMode').value=r?.paymentMode||'ONLINE';$('#routineDueDay').value=r?.dueDay||1;$('#routineActive').checked=r?!!r.active:true;$('#routineNote').value=r?.note||'';const def=(r?.paymentMode||'ONLINE')==='CASH_ATM'?'Rumah · Tunai':'Rumah · Bank';$('#routineFromAccount').value=r?.fromAccount||def;$('#routineDialog').showModal();}
-  async function saveRoutine(){const d={id:$('#routineId').value,description:$('#routineDescription').value.trim(),category:$('#routineCategory').value,amount:Number($('#routineAmount').value||0),paymentMode:$('#routinePaymentMode').value,dueDay:Number($('#routineDueDay').value||1),fromAccount:$('#routineFromAccount').value,active:$('#routineActive').checked,note:$('#routineNote').value.trim()};try{await api('saveRoutine',d);$('#routineDialog').close();toast('Pengeluaran rutin disimpan.');await refreshData();}catch(e){toast(e.message,'error');}}
-  async function payRoutine(id){const p=currentPeriod(),month=p.month==='ALL'?currentMonth():Number(p.month);if(!confirm(`Tandai pengeluaran ini sudah dibayar untuk ${month}/${p.year}?`))return;try{await api('payRoutine',{id,month,year:Number(p.year)});toast('Pembayaran dicatat sebagai pengeluaran Rumah Tangga.');await refreshData();}catch(e){toast(e.message,'error');}}
-  async function deleteRoutine(id){if(!confirm('Hapus pengeluaran rutin ini?'))return;try{await api('deleteRoutine',{id});toast('Pengeluaran rutin dihapus.');await refreshData();}catch(e){toast(e.message,'error');}}
+  async function saveRoutine(){const d={id:$('#routineId').value,description:$('#routineDescription').value.trim(),category:$('#routineCategory').value,amount:Number($('#routineAmount').value||0),paymentMode:$('#routinePaymentMode').value,dueDay:Number($('#routineDueDay').value||1),fromAccount:$('#routineFromAccount').value,active:$('#routineActive').checked,note:$('#routineNote').value.trim()};const btn=$('#routineForm button[type="submit"]');if(btn)btn.disabled=true;try{await mutateAndSync('saveRoutine',d);$('#routineDialog').close();toast('Pengeluaran rutin disimpan.');}catch(e){toast(e.message,'error');}finally{if(btn)btn.disabled=false;}}
+  async function payRoutine(id){
+    const p=currentPeriod(),month=p.month==='ALL'?currentMonth():Number(p.month),year=Number(p.year);
+    const target=state.routines.find(r=>r.id===id);
+    if(!target||target.paid)return;
+    const prevRoutines=state.routines;
+    const maxDay=new Date(year,month,0).getDate(),day=Math.min(Number(target.dueDay||1),maxDay);
+    const optimisticDate=[year,String(month).padStart(2,'0'),String(day).padStart(2,'0')].join('-');
+    state.routines=state.routines.map(r=>r.id===id?{...r,paid:true,paidDate:optimisticDate}:r);
+    renderRoutines();
+    try{await mutateAndSync('payRoutine',{id,month,year});toast('Pembayaran dicatat sebagai pengeluaran Rumah Tangga.');}
+    catch(e){state.routines=prevRoutines;renderRoutines();toast(e.message,'error');}
+  }
+  async function deleteRoutine(id){if(!confirm('Hapus pengeluaran rutin ini?'))return;try{await mutateAndSync('deleteRoutine',{id});toast('Pengeluaran rutin dihapus.');}catch(e){toast(e.message,'error');}}
 
   function switchPage(page){state.page=page;$$('.page').forEach(x=>x.classList.add('hidden'));$('#'+page+'Page').classList.remove('hidden');$$('.nav-link').forEach(x=>x.classList.toggle('active',x.dataset.page===page));const titles={overall:'Dashboard Keseluruhan',studio:'Dashboard AR Studio',house:'Dashboard Rumah Tangga',transactions:'Transaksi',routines:'Pengeluaran Rutin',savings:'Saving / Tabungan',accounts:'Akun & Saldo',categories:'Kategori',profile:'Profil & Pengaturan'};$('#pageTitle').textContent=titles[page]||'AR Family Finance';$('#pageEyebrow').textContent=page==='studio'?'AR STUDIO':page==='house'||page==='routines'||page==='savings'?'RUMAH TANGGA':page==='profile'?'AKUN':page==='categories'?'PENGATURAN':'RINGKASAN KEUANGAN';$('#financeFilters').classList.toggle('hidden',page==='profile'||page==='accounts'||page==='categories');$('#sidebar').classList.remove('open');if(['overall','studio','house'].includes(page))setTimeout(()=>renderDashboard(page==='overall'?'ALL':page==='studio'?'STUDIO':'HOUSE'),0);}
 
